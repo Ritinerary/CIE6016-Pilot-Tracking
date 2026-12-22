@@ -1,0 +1,341 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{amsmath,amssymb,graphicx}
+\graphicspath{{figures/}}
+
+\newcommand{\m}{\,\mathrm{m}}
+\newcommand{\real}{\operatorname{Re}}
+
+\begin{document}
+
+\title{Pilot-Efficient Tracking for\\
+Radio-Map-Aided RIS--UAV Links via\\
+Uncertainty-Triggered Scheduling}
+\author{Xun Huai, Bochen Ji, and Yifei Chen}
+\maketitle
+
+\begin{abstract}
+We study how to reduce pilot use while maintaining localization accuracy for an unmanned aerial vehicle (UAV) served by ground stations with reconfigurable intelligent surfaces (RISs). A Bayesian grid filter requests a pilot when predicted position uncertainty exceeds a threshold or the last measurement is 18 slots old. We evaluate the system on 34 trajectory groups with five noise replicates each on one ray-traced road. At 15~dB with a one-hop takeoff prior and a 9.2-m threshold, the system averaged 19.21 pilots per 72-slot flight, 59.1\% fewer than the 47 used by an enhanced Viterbi reference with uniform timing. Mean localization errors were 18.46 and 18.81~m, respectively. Both the tracker and schedule changed. To isolate timing, we kept the Bayesian filter fixed and redistributed each flight's pilots uniformly. Adaptive timing reduced mean error by 13.5\%, from 21.33 to 18.46~m, with a paired reduction of 2.87~m (95\% confidence interval [1.75, 4.04]~m). Modeled spectral efficiency increased by 0.089~bit/s/Hz at matched counts. In separate replays, learning the threshold helped at low signal-to-noise ratio but imposed an exploration cost in the reference setting.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Bayesian filtering, channel state information, pilot scheduling, radio maps, reconfigurable intelligent surfaces, Thompson sampling, unmanned aerial vehicles.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{A}{s} a UAV moves, a pilot refreshes the channel state information (CSI) used for beamforming and helps locate the aircraft. Each measurement also occupies symbols that could carry data. A radio map links positions to channel statistics \cite{zheng2025icc}. When the map and recent motion already constrain the position, the next pilot may add little. When several distant cells remain plausible, even a second pilot in the next slot may be useful.
+
+We use the RIS-assisted communication setting, radio map and channel data of Zheng \emph{et al.} \cite{zheng2025icc}. In our earlier experiments an enhanced Viterbi tracker (B4) used 47 of 72 slots for pilots. At 15~dB, distributing these pilots uniformly lowered its mean error from 39.17 to 18.81~m relative to a schedule with an initial burst. We ask how far we can reduce that observation burden while keeping mean error near the uniform reference.
+
+Our scheduler predicts a distribution over location cells before requesting a pilot. Its spatial spread determines when the tracker needs fresh evidence, with a time limit to guard against overconfidence. Across flights, a second decision sets the uncertainty threshold from past pilot counts and a calibrated measure of pilot energy.
+
+We compare the system with B4 at its historical budget, then isolate timing by matching pilot counts within the Bayesian filter. We also test how symbol cost affects payload gains and whether threshold learning justifies exploration.
+
+\section{Related Work}
+\label{sec:related}
+Channel knowledge maps associate positions with channel information and help amortize channel acquisition across trajectories \cite{zeng2021ckm}. Zheng \emph{et al.} studied radio-map-aided CSI tracking for low-altitude RIS--UAV links \cite{zheng2025icc}. A related massive-MIMO study combined a covariance map with switching Kalman filtering and adaptation of the sensing matrix \cite{zheng2025tsp}. Our study retains the map-based sensing setting and adds a scheduling decision before current-slot measurements are available. When the scheduler requests a pilot, the tracker still uses the predicted location and its mapped covariance to select a sensing beam.
+
+The appropriate timing criterion depends on the estimation task. Adireddy and Tong \cite{adireddy2002} showed that periodic training minimizes cumulative channel mean-square error at high SNR under specific Gauss--Markov and training-cluster assumptions. Dance and Silander \cite{dance2017} established a variance threshold for costly observations of a Gaussian random walk. Here the state is a discrete location on a road graph. Two separated cells can have similar channel statistics, and the sensing beam depends on the current prediction. We therefore test a spatial threshold empirically against uniform timing without assuming optimality.
+
+Unlike Viterbi path scoring, the forward hidden Markov model filter sums over predecessor states \cite{rabiner1989hmm}. We use the resulting location probabilities to quantify spatial uncertainty. Between flights, Thompson sampling (TS) \cite{russo2018ts} selects among thresholds using a pilot-based proxy for the unavailable position error.
+
+\section{System Model and Objective}
+\label{sec:model}
+In the simulated single-road scenario, a single-antenna UAV communicates with seven ground base stations (BSs). Each BS is co-located with a 64-element RIS. The radio map covers 596 horizontal cells of side length 7~m. The map provides an effective channel covariance $\mathbf C_{g,b}\in\mathbb C^{64\times64}$ for cell $g$ and BS $b$, and an adjacency graph defines the allowed motion between cells. The center $\mathbf x_g$ is represented in the horizontal plane. An episode has $T=72$ slots of 50~ms at a nominal speed of 14~m/s. A pilot decision $a_t\in\{0,1\}$ is shared across the BSs, and each BS contributes one scalar observation in an observed slot. Let $N=\sum_{t=1}^T a_t$ denote the number of observed slots, including the compulsory first slot. Thus one pilot in the count denotes one joint observation slot, regardless of the number of BSs. The trigger controls this count indirectly through its threshold $\tau$ and imposes no fixed per-flight quota.
+
+When a slot is observed, BS $b$ collects $y_{t,b}=\mathbf A_{t,b}\widetilde{\mathbf h}_{t,b}+w_{t,b}$, with a unit-modulus sensing row $\mathbf A_{t,b}$ and perturbed channel $\widetilde{\mathbf h}_{t,b}$. The simulator adds a common complex perturbation across the 64 elements of each channel vector and scalar receiver noise after projection. The nominal signal-to-noise ratio (SNR), in decibels, sets $\sigma_n^2=10^{-\mathrm{SNR}/10}$, with $\sigma_h=0.1$ the perturbation parameter.
+
+For a position estimate $\widehat{\mathbf x}_t$, the evaluation error and scalar loss are
+\begin{equation}
+ e=\frac{1}{T}\sum_{t=1}^T
+    \lVert\mathbf x_t^{\mathrm{true}}-\widehat{\mathbf x}_t\rVert_2,
+ \qquad J=e+\lambda\frac{N}{T}.
+ \label{eq:obj}
+\end{equation}
+Here $\lambda$ prices the observed fraction in meters. We evaluate the posterior mean using $e$ and select thresholds using a proxy for $e$. Symbol costs enter the communication metric separately.
+
+\section{Two-Time-Scale Pilot Scheduling}
+\label{sec:design}
+
+A lower threshold generally buys more frequent channel updates at the cost of payload symbols. We first evaluate fixed thresholds to measure this tradeoff. In the adaptive extension, a learner chooses one threshold before each flight from past feedback (Fig.~\ref{fig:architecture}).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig0_two_time_scales}
+\caption{The threshold $\tau_m$ stays fixed during flight $m$. Only the chosen threshold generates feedback $(N_m,\widehat e_m)$.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Causal Grid Prediction and Pilot Trigger}
+Let $b_t(g)$ be the filtered probability mass at cell $g$. The initial distribution $b_1^-$ is uniform over a takeoff region expanded by one or three graph hops. At slot $t\ge 2$, the filter predicts
+\begin{equation}
+ b_t^-(g)=\sum_j P_t(g\mid j)b_{t-1}(j),
+ \qquad \bar{\mathbf x}_t^-=\sum_g b_t^-(g)\mathbf x_g.
+ \label{eq:predict}
+\end{equation}
+A node with neighbors retains probability $1-p_{\mathrm h}$ and distributes $p_{\mathrm h}$ among its neighbors. For a unit direction $\widehat{\mathbf u}_t$, the outgoing weights are proportional to $\exp(\kappa\,\mathbf d_{jg}^{\mathsf T}\widehat{\mathbf u}_t)$, where $\mathbf d_{jg}$ is the unit edge direction. The heading is estimated from $\widehat{\mathbf x}_{t-1}-\widehat{\mathbf x}_{\max(1,t-6)}$. Outgoing weights are uniform if the displacement is at most 0.5~m. Isolated nodes retain all mass. The experiments use $p_{\mathrm h}=0.10$ and $\kappa=1.50$.
+
+The trigger uses the predictive spatial standard deviation
+\begin{equation}
+ s_t=\left(\sum_g b_t^-(g)
+       \lVert \mathbf x_g-\bar{\mathbf x}_t^-\rVert_2^2\right)^{1/2}.
+ \label{eq:spread}
+\end{equation}
+The square $s_t^2$ is the conditional mean squared distance to the predicted mean under the filter's belief. It distinguishes two widely separated candidate cells from two adjacent ones with the same probabilities. It quantifies dispersion before measurement, whereas \eqref{eq:obj} scores realized Euclidean distance. A concentrated but incorrect belief can give a small $s_t$.
+
+We always measure in slot 1 ($a_1=1$). With $t_{\mathrm p}$ the most recent pilot slot, the rule for $t\ge2$ is
+\begin{equation}
+ a_t=\begin{cases}
+ 1,&s_t>\tau\ \text{or}\ t-t_{\mathrm p}\ge18,\\
+ 0,&\text{otherwise}.
+ \end{cases}
+ \label{eq:trigger}
+\end{equation}
+The decision precedes the current observation. The 18-slot limit is a design choice that caps the gap at 0.90~s, or 12.6~m of travel at nominal speed. It forces a new check even if the filter remains confident.
+
+\subsection{Observation Update and CSI Estimate}
+The first sensing row has entries $\exp(i\theta_j)$ with standard normal phases generated from the same seed at every BS. For later pilots, the filter draws a covariance eigenbeam at the most probable predicted cell $g_t^-=\arg\max_g b_t^-(g)$, using weights proportional to the covariance eigenvalues, then projects its entries to unit modulus. The implemented scalar pseudo-likelihood uses
+\begin{align}
+ v_{t,b}(g)&=\mathbf A_{t,b}\mathbf C_{g,b}\mathbf A_{t,b}^{H}
+   +(\sigma_h^2+\sigma_n^2)\lVert\mathbf A_{t,b}\rVert_2^2,\notag\\
+ \ell_t(g)&=-\sum_b
+   \left[\frac{|y_{t,b}|^2}{v_{t,b}(g)}+\log\big(\pi v_{t,b}(g)\big)\right].
+ \label{eq:emission}
+\end{align}
+It adds per-BS zero-mean complex Gaussian log scores. This working score treats BS contributions additively and scales both noise terms by the row energy. In the simulator the common channel perturbation adds coherently after projection, while receiver noise enters after projection. Equation~\eqref{eq:innovation} uses that projected variance for energy calibration. Shared noise draws across BSs also limit a joint likelihood interpretation of \eqref{eq:emission}. The filter normalizes on the reachable support,
+\begin{equation}
+ b_t(g)=
+ \frac{b_t^-(g)\exp(\eta\ell_t(g))}
+      {\sum_j b_t^-(j)\exp(\eta\ell_t(j))},
+ \label{eq:update}
+\end{equation}
+on a pilot, and sets $b_t=b_t^-$ otherwise. It outputs $\widehat{\mathbf x}_{t}=\sum_g b_t(g)\mathbf x_g$. The main experiment uses $\eta=1$.
+
+For the communication metric, the implementation averages the covariance matrices of the three highest-weight cells with renormalized weights, adds $\sigma_h^2\mathbf I$, and uses that covariance in a scalar-observation linear minimum mean-square error CSI estimator. The last pilot-based CSI estimate is held across slots without observations. This arrangement lets pilot timing affect both position tracking and the age of the CSI used for beam alignment.
+
+\subsection{Pilot-Based Feedback Across Flights}
+\label{sec:proxy}
+Later pilot symbols provide an energy diagnostic at the predicted modal cell. The proxy uses the projected variance of the element-common perturbation and the scalar receiver noise,
+\begin{align}
+ v^{\mathrm{p}}_{t,b}&=
+ \real\{\mathbf A_{t,b}\mathbf C_{g_t^-,b}\mathbf A_{t,b}^H\}
+ +\sigma_h^2|\mathbf A_{t,b}\mathbf 1|^2+\sigma_n^2,\notag\\
+ z_{t,b}&=|y_{t,b}|^2/\max(v^{\mathrm{p}}_{t,b},\epsilon),\notag\\
+ I&=\operatorname{mean}_{(t,b):\,t>1,\,a_t=1}
+    |\log\max(z_{t,b},z_{\min})| ,
+ \label{eq:innovation}
+\end{align}
+where $\epsilon$ and $z_{\min}$ are MATLAB's double-precision \texttt{eps} and \texttt{realmin}. The feature is set to zero if no eligible value is available. The proxy fit uses nonnegative least squares, $\widehat e=w_0+w_1\bar s+w_2 I$, where $\bar s=T^{-1}\sum_t s_t$. It fits on labeled development flights at all three one-hop SNR levels and predicts the excluded route class, including that class's three-hop flights. In the three fitted folds, $w_1=0$, so the deployed feedback in each replay fold reduces to the intercept and the pilot-energy feature. The proxy uses the receiver noise variance from the tracker and has no separate SNR categorical input.
+
+\subsection{Episodic Thompson Sampling}
+Before episode $m$, the learner selects one threshold from $\mathcal T=\{5.5,7.2,8.3,9.2,10.2,11.8,15,22\}\m$. It holds that threshold fixed during the episode. After completion it observes only the selected arm's realized utility
+\begin{equation}
+ u_m=-\left(\widehat e_m+\lambda_m N_m/T\right).
+ \label{eq:utility}
+\end{equation}
+Each arm carries a normal--inverse-gamma model of its utility mean and variance. Let $(n_k,S_{1k},S_{2k})$ denote the count and first two unnormalized moments of its rewards. With prior $(\mu_0,\kappa_0,\alpha_0,\beta_0)$, the marginal location, shape, and scale parameters are
+\begin{align}
+ K_k &= \kappa_0+n_k,\quad
+ M_k = (\kappa_0\mu_0+S_{1k})/K_k,\notag\\
+ A_k &= \alpha_0+n_k/2,\notag\\
+ B_k &= \beta_0+\tfrac12
+    \max\left\{0,S_{2k}+\kappa_0\mu_0^2-K_kM_k^2\right\}.
+ \label{eq:nig}
+\end{align}
+The policy takes the arm with the largest draw from its Student-$t$ posterior for mean utility, with $2A_k$ degrees of freedom, location $M_k$, and scale $\sqrt{B_k/(A_k K_k)}$.
+
+Our empirical Bayes warm start reuses the first eight rewards to set the prior and update the arms. Warm TS first tries every arm once in random order. It keeps these observations and initializes $\mu_0$ to their mean, $\kappa_0=0.5$, $\alpha_0=2.5$, and $\beta_0=\max\{2,(\alpha_0-1)\kappa_0 V_0\}$, where $V_0$ is their population variance. Discounted TS scales all three moments by $\rho\in\{0.95,0.97\}$ at each subsequent update before adding the chosen reward. Discounting provides a finite effective memory when a regime changes. The initial eight flights count toward the reported loss.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{system_comparison}
+\caption{Mean pilot use and localization error at 15~dB. The top row is the historical B4 reference. The middle row redistributes the bottom row's realized count uniformly on each flight. Only the bottom two rows use the same tracker.}
+\label{fig:systems}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.89\textwidth]{fig1_pareto_tradeoff}
+\caption{Pilot count and horizontal localization error for three SNRs with a one-hop prior and 15~dB with a three-hop prior. Each adaptive point has a uniform control with an identical pilot count on each flight. The fixed-budget uniform curve uses ten prespecified pilot counts. Vertical intervals on the adaptive points are 95\% route-group bootstrap intervals for mean error.}
+\label{fig:pareto}
+\end{figure*}
+
+\section{Pilot Efficiency and Tracking Performance}
+\label{sec:eval}
+\subsection{Reference System and Data}
+Our historical reference uses the Viterbi recursion with a one-hop takeoff prior, motion propagation between observations and a weighted covariance lookup over three cells. We call this enhanced configuration B4. The project assigned it 47 pilots per flight. This budget is a reference operating point, not a measured minimum for Viterbi tracking.
+
+A separate check of the inherited tracker found a lower final-slot capacity ratio than the archived curve (0.848 versus 0.942 at 15~dB). Historical normalization remains uncertain. We use flight-level localization records for the comparison below. The original map contained nonfinite covariances in 39 cells. We reconstructed 93 cell--BS entries from finite nonzero channels and filled eight from the nearest valid cell for the same BS. All grid-filter schedules share this map.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.79\textwidth]{fig2_slot_anatomy}
+\caption{Slot-by-slot results for an illustrative trajectory (group~4, first noise realization) at 15~dB and $\tau=10.2$~m. Top panels show predictive spread, the trigger threshold, and observed slots. Bottom panels compare position errors for the trigger and its uniform control at equal pilot count within each prior setting. The compulsory first pilot and the maximum-gap rule allow observations below the threshold.}
+\label{fig:trace}
+\end{figure*}
+\subsection{Scheduling Test Protocol}
+
+The 34 trajectory groups on one road comprise three classes of 16, 6 and 12 groups. Five noise replicates yield 170 episodes. A 20-pilot sweep on classes 2 and 3 selected $(p_{\mathrm h},\kappa,\eta)=(0.10,1.50,1)$ by mean error. We test one-hop support at 5, 15 and 25~dB and three-hop support at 15~dB. Both takeoff regions contain the initial cell without revealing it to the filter.
+
+For each episode and setting, we run eight adaptive thresholds, eight matched uniform schedules, and ten fixed uniform budgets from 4 to 72 pilots, for 17,680 runs. Paired policies share the trajectory and slot-wise noise. Within each pair, the uniform schedule uses the adaptive policy's realized count $N$ and places observations at $1+\lfloor jT/N\rfloor$ for $j=0,\ldots,N-1$. The mandatory first pilot and 18-slot guard imply $N\geq 4$ for $T=72$. Consecutive observations in the matched uniform schedule are thus at most $\lceil T/N\rceil\leq18$ slots apart. Both schedules satisfy the same maximum gap. The matched count is assigned offline for this control, while the fixed uniform budgets are specified before the flight. 
+The first replicate resets the random generator by slot, so different trajectories can share draws. Replicates 2--5 use a separate $4\times72$ Gaussian array per group and replicate, with the same four values shared across BSs in a slot. We compare policies within these noise sequences. For each group we average the five paired differences (uniform error minus trigger error), then weight the 34 groups equally. We form percentile intervals from 5000 bootstrap samples of groups within route class, keeping each group intact. These intervals describe variation across trajectories under this noise design.
+
+We use $\tau=9.2\m$ as a reference because it minimizes mean $J$ among the eight candidates at 15~dB, one hop and $\lambda=15\m$ on these data. The intervals are pointwise and do not adjust for selecting the threshold. We therefore also report the threshold sweep.
+
+The communication metric uses $R_t=B^{-1}\sum_b\log_2(1+10^{\mathrm{SNR}/10}c_{t,b})$, where $B=7$ and $c_{t,b}$ is the squared normalized inner product between estimated and true CSI. We report
+\begin{equation}
+ R_{\mathrm{eff}}(q)=\frac{1}{T}\sum_{t=1}^T
+ R_t\left(1-\frac{q\,a_t}{64}\right)
+ \label{eq:rate}
+\end{equation}
+where $q$ is the number of charged pilot symbols per observed slot out of 64 modeled symbol opportunities. We evaluate a shared cost of $q=1$ and a cost of $q=7$ that charges each BS separately. The 64-symbol budget is a modeling choice independent of RIS size. Changing $q$ reweights the same recorded observations.
+
+\subsection{System-Level Pilot Efficiency}
+The top and bottom rows of Fig.~\ref{fig:systems} compare systems at 15~dB over the same 34 trajectory groups. With a one-hop prior and $\tau=9.2\m$, the grid tracker used 19.21 pilot slots on average, compared with 47 for uniformly spaced B4. This saves an average of 27.79 observation slots per flight ($59.1\%$). Mean errors differed by just 0.35~m (18.46 versus 18.81~m). The comparison changes both the tracker and schedule and does not establish statistical equivalence.
+
+\subsection{Timing Ablation With the Same Filter}
+The bottom two rows of Fig.~\ref{fig:systems} hold the tracker, trajectory, noise and per-flight count fixed. Moving the same pilots to uniform times raised mean error to 21.33~m. Thus adaptive timing reduced error by 13.5\% relative to uniform timing. The paired mean improvement was 2.87~m (95\% interval [1.75, 4.04]~m). The trigger used a fixed threshold throughout, so this gain precedes any learning across flights.
+
+Fig.~\ref{fig:pareto} shows how the comparison changes with channel conditions. At 15~dB all eight threshold-specific intervals favor the trigger under both priors (selected pairs in Table~\ref{tab:paired}). With one-hop support, seven of eight favor it at 5~dB and only two at 25~dB.
+
+\begin{table}[!t]
+\caption{Selected Same-Filter Matched Comparisons at 15~dB}
+\label{tab:paired}
+\centering
+\footnotesize
+\begin{tabular}{@{}rrr@{\hspace{4pt}}rr@{\hspace{4pt}}l@{}}
+\hline
+Prior & $\tau$ & Pilots & \multicolumn{2}{c}{Mean error (m)} & Paired gain (m)\\
+(hops) & (m) & per flight & Trigger & Uniform & Mean [95\% CI]\\
+\hline
+1 & 8.3  & 26.82 & 17.16 & 19.43 & 2.27 [1.69, 2.85]\\
+1 & 9.2  & 19.21 & 18.46 & 21.33 & 2.87 [1.75, 4.04]\\
+1 & 10.2 & 12.75 & 19.96 & 24.31 & 4.35 [2.99, 6.02]\\
+3 & 10.2 & 16.39 & 19.93 & 24.79 & 4.86 [3.00, 7.15]\\
+\hline
+\end{tabular}
+\end{table}
+
+
+
+\begin{table}[!t]
+\caption{Timing Ablation by Route Class at 15~dB, One Hop, $\tau=9.2\m$}
+\label{tab:classes}
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\hline
+Route & Mean & \multicolumn{3}{c}{Localization error (m)} & Groups with\\
+class & pilots & Uniform & Trigger & Reduction & lower error\\
+\hline
+1 & 11.85 & 24.33 & 18.93 & 5.40 & 15/16\\
+2 & 41.97 & 16.13 & 14.76 & 1.36 & 6/6\\
+3 & 17.65 & 19.93 & 19.67 & 0.26 & 6/12\\
+\hline
+All & 19.21 & 21.33 & 18.46 & 2.87 & 27/34\\
+\hline
+\end{tabular}
+\end{table}
+
+The median group-level reduction was 1.70~m. Table~\ref{tab:classes} shows why it falls below the mean. Class~1 contributed the largest gains, whereas only half the class~3 groups improved. The trigger also used different budgets across classes, so these contrasts cannot isolate the effect of route geometry. As a sensitivity check, excluding the first noise replicate leaves a reduction of 2.45~m (11.5\%) over 136 episodes, with 26 of 34 groups improving. The main interval uses all five replicates.
+
+In group~4, replicate~1 at 15~dB, both one-hop schedules used nine pilots at $\tau=9.2\m$. The predicted spread reached 9.25, 9.62 and 9.97~m in slots 13--15. The trigger requested three successive pilots between the uniform measurements at slots 9 and 17.
+
+To examine sensitivity to takeoff information, Fig.~\ref{fig:trace} uses the same flight at a higher threshold. At the 10.2-m threshold, expanding the takeoff prior from one to three hops raises the early pilot count from 2.08 to 4.74 in the first 12 slots and the full-flight count from 12.75 to 16.39. The corresponding mean errors are 19.96 and 19.93~m. The wider prior therefore changes both the timing and the number of observations at a fixed threshold.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig3_proxy_validation}
+\caption{Leave-one-route-class-out validation of the runtime error proxy. The left panel shows mean predicted and true errors across the five noise realizations for each group, SNR, and threshold. The displayed range is capped at 95~m. The right panel shows true (solid) and proxy-based (dashed) mean objectives for three operating points. Circles with black outlines mark the true-loss minimizers.}
+\label{fig:proxy}
+\end{figure*}
+
+\subsection{When Do Fewer Pilots Improve Spectral Efficiency?}
+\label{sec:efficiency}
+Table~\ref{tab:efficiency} compares the trigger at $\tau=9.2\m$ with three policies that use the same grid filter at 15~dB. Against matched uniform timing, the trigger gains approximately 0.089~bit/s/Hz under either cost assumption. With 42 evenly spaced pilots, mean error falls to 16.20~m and modeled efficiency exceeds the trigger's at $q=1$. At $q=7$, the ranking by efficiency reverses because the additional observed slots consume more payload symbols. The 72-pilot reference shows the same reversal.
+
+\begin{table}[!t]
+\caption{Pilot-Cost Sensitivity at 15~dB With a One-Hop Prior}
+\label{tab:efficiency}
+\centering
+\footnotesize
+\begin{tabular}{@{}l@{\hspace{4pt}}r@{\hspace{4pt}}r@{}}
+\hline
+ & \multicolumn{2}{c}{Mean $R_{\mathrm{eff}}$ (bit/s/Hz)}\\
+Same-filter policy & $q=1$ & $q=7$\\
+\hline
+Trigger, $\tau=9.2\m$ & 4.385 & 4.275\\
+Matched uniform & 4.296 & 4.186\\
+Fixed uniform, 42 pilots & 4.442 & 4.197\\
+Dense, 72 pilots & 4.440 & 4.017\\
+\hline
+ & \multicolumn{2}{c}{Paired trigger gain [95\% CI]}\\
+\hline
+vs.\ matched uniform & $0.089$ [0.064, 0.112] & $0.089$ [0.065, 0.112]\\
+vs.\ 42 pilots & $-0.057$ [$-0.078$, $-0.037$] & $0.078$ [0.055, 0.100]\\
+vs.\ 72 pilots & $-0.056$ [$-0.077$, $-0.035$] & $0.257$ [0.234, 0.279]\\
+\hline
+\end{tabular}
+\end{table}
+
+Under \eqref{eq:rate}, the paired efficiency difference is linear in $q$ when the policy and observations are held fixed. Interpolating between the recorded endpoints gives a break-even cost of approximately 3.55 charged symbols per observation against the 42-pilot schedule and 2.07 against the 72-pilot schedule. The denser schedules estimate position more accurately, and their communication advantage depends on the pilot cost.
+
+\subsection{Can Pilot Energy Guide Threshold Selection?}
+For choosing a threshold across flights, the proxy must preserve differences between thresholds on average. Fig.~\ref{fig:proxy} shows the held-out predictions and objective curves. Across all one-hop episode--threshold pairs, Pearson correlation is 0.702 and mean absolute error is 9.60~m. Within each prior--SNR setting, the proxy preserves the ordering of the eight mean localization errors. Once the pilot penalty is included, its mean-loss minimizer agrees with the true one in seven of twelve settings. The greatest excess loss of the proxy-selected static arm is 1.97~m-equivalent. Agreement on the best threshold for an individual flight ranges from 21.2\% to 62.9\%. The calibration is therefore more informative for average threshold choice than for estimating the error of a particular flight.
+
+\subsection{Threshold Learning in Replay}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig4_online_adaptation}
+\caption{Pilot use and cumulative regret in abrupt-switch replays. The dotted vertical line marks the change between episodes 85 and 86. The top row shows trailing five-episode averages of pilot counts. The bottom row shows cumulative loss in excess of the reference arm that minimizes true mean loss in each regime. Shading gives pointwise 95\% bootstrap intervals for discounted TS with $\rho=0.95$.}
+\label{fig:switch}
+\end{figure*}
+
+All eight threshold outcomes are available for each episode. The replay reveals only the selected outcome to the learner. In the pooled runs, we use an out-of-fold proxy prediction for each episode and combine the four prior--SNR settings with $\lambda\in\{8,15,45\}\m$. The pooled stream thus mixes fold-specific calibrations. Bootstrap intervals condition on these fitted proxies. We run 1000 permutations of the 170 episodes per scenario and 1000 paired, stratified bootstrap replays for intervals. The fixed comparator always uses $\tau=9.2\m$. The regime oracle uses the best fixed threshold for the current condition based on true mean loss. A separate true-error TS comparator receives true episode error in its reward. Unwarmed TS, an upper-confidence-bound implementation, and $\epsilon$-greedy with $\epsilon=0.10$ provide additional learning controls.
+
+At 5~dB and $\lambda=15\m$, warm TS reduces mean loss from 29.14 to 23.88~m-equivalent versus the fixed policy, a paired reduction of 5.26 [3.29, 6.42]. Cumulative regret relative to the regime oracle falls from 1103.8 to 210.0 across 170 episodes. All three 5-dB comparisons with the fixed policy favor warm TS. In the 15-dB reference setting, the fixed threshold is already optimal within the candidate set, and warm TS increases loss by 1.75 [0.23, 3.79]~m-equivalent. At 25~dB and $\lambda=15\m$, the point estimate is 33.06 for warm TS and 32.38 for the fixed policy. The paired interval includes zero. The nine stationary one-hop intervals comparing the proxy and true-error variants also include zero, leaving the size of any true-feedback advantage uncertain.
+
+After the switches in Fig.~\ref{fig:switch}, discounted TS shifts pilot use toward the new oracle. For $\rho=0.95$, post-switch loss differences versus warm TS are $-1.18$ [$-3.81$, 1.78], $-2.02$ [$-8.57$, 3.69] and $-0.59$ [$-4.74$, 3.12]~m-equivalent in panel order. All intervals include zero.
+
+\subsection{Comparison With an Offline SNR Lookup}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.89\textwidth]{fig5_snr_lookup}
+\caption{Held-out route-class loss differences relative to an offline $(\mathrm{SNR},\lambda)$ lookup. Negative differences favor the online learner. The left panel gives warm TS results in nine stationary one-hop settings, with point estimates above the 95\% intervals. The right panel compares warm and discounted TS after each switch, with 95\% intervals for paired differences.}
+\label{fig:lookup}
+\end{figure*}
+
+An offline lookup can choose a different threshold for each SNR and pilot penalty. In each fold, it selects the threshold with the lowest true average loss on the two development classes for each $(\mathrm{SNR},\lambda)$ pair. The test stream contains only the held-out class, and one proxy fitted on the development classes is used throughout that stream. The learner resets per fold, and we weight each result by its number of trajectory groups. This protocol tests adaptation to an unseen route class within the same road with a fixed offline calibration.
+
+Fig.~\ref{fig:lookup} shows that at 5~dB and $\lambda=15\m$, lookup has 0.83 [0.10, 1.64]~m-equivalent lower loss than warm TS. Lookup also leads at 5~dB and $\lambda=45\m$. At 15 and 25~dB, warm TS has lower mean loss in all six stationary comparisons, with intervals excluding zero. At 15~dB and $\lambda=15\m$, the losses are 22.82 for warm TS and 29.27~m-equivalent for lookup, a paired reduction of 6.45 [3.52, 9.47]. This gap reflects the difficulty of transferring a threshold learned from a different mix of routes. The advantage of the fixed 9.2-m threshold in the pooled reference setting addresses a separate question because the test streams and threshold-selection rules differ.
+
+\subsection{High-SNR Likelihood Sensitivity}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig6_eta_ablation}
+\caption{Likelihood-exponent sensitivity at 25~dB with one-hop takeoff support and a pilot in every slot. The frozen-observation runs reuse the $\eta=1$ sensing beams and observations. The left panel reports mean Euclidean position error with the 15-dB dense-pilot baseline. The right panel shows the fraction of slots with modal-cell probability at least 0.90 and modal-cell center error above 14~m. Vertical intervals are 95\% group-bootstrap intervals for the means.}
+\label{fig:eta}
+\end{figure*}
+
+The dense-pilot grid filter at 25~dB has 17.37~m mean error, compared with 15.47~m at 15~dB. The paired increase is 1.90 [0.85, 3.03]~m. We test whether tempering the likelihood in \eqref{eq:update} helps. Each 25-dB trajectory has a standard $\eta=1$ run and $\eta\in\{0.6,0.3\}$ runs under two sensing protocols. Closed-loop sensing recomputes beams from the current predicted state. Frozen sensing replays the $\eta=1$ beams and observations. This yields 850 protocol records across the 170 episodes.
+
+In Fig.~\ref{fig:eta}, reducing $\eta$ to 0.3 lowers the fraction of confident errors from 6.78\% to 2.56\% under closed-loop sensing and 2.21\% with frozen observations. Yet full-flight errors rise to 18.18 and 17.95~m, respectively. In closed loop, the 1.46~m improvement [0.10, 3.16] in slots 1--12 gives way to a 1.40~m increase [1.03, 1.80] in slots 23--72. Tempering reduces overconfidence without improving overall accuracy.
+
+\section{Discussion}
+With the grid filter, 22 uniform pilots yield 19.03~m mean error, close to B4's 18.81~m at 47 pilots. This explains why the entire 59.1\% saving cannot be credited to timing.
+
+To compare at equal mean error within the grid filter, we linearly interpolate the uniform curve between 22 and 30 pilots at 18.46~m and between 16 and 22 at 19.96~m. The estimated budgets are 25.88 and 19.12 pilots. Relative to these estimates the 9.2- and 10.2-m triggers save 25.8\% and 33.3\%, respectively. These estimates depend on local linearity.
+
+For a graph with $G$ cells and $E$ edges, sparse prediction and spread evaluation require $O(G+E)$ operations. With $K$ reachable cells, $B$ stations and channel dimension $D$, dense covariance projections in \eqref{eq:emission} cost $O(BKD^2)$ per measured slot. Skipping a pilot avoids these projections. This operation count does not establish real-time execution within 50~ms.
+
+Our conclusions apply to one road, a repaired map and a takeoff region containing the true initial cell. A shared uplink may restrict consecutive pilot requests. The route-class holdout tests transfer on this road only. The high-SNR reversal remains unexplained. Possible contributors include map error, the noise approximation and feedback between beam selection and belief concentration.
+
+\section{Conclusion}
+On a single simulated road at 15~dB, our grid tracker and uncertainty trigger used 59.1\% fewer pilot slots than the historical B4 system, with similar mean localization errors (18.46 versus 18.81~m). The matched-count ablation isolated a 13.5\% error reduction from timing alone. The trigger improved modeled spectral efficiency over its matched control, although denser schedules delivered higher rates when pilots were inexpensive. Learning the threshold helped at 5~dB but increased loss at the 15-dB reference point.
+
+\section*{Reproducibility}
+The December 9, 2026 project archive contains the MATLAB tracker, 170 main and 170 ablation CSV files. The Python analysis uses seed 20261206. Table~\ref{tab:efficiency} uses 10,000 stratified paired group resamples (seed 20261210). Fresh simulation requires the separate \texttt{One\_Road} inputs.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
